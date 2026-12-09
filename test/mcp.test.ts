@@ -14,7 +14,7 @@ const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.j
 
 type R = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 
-async function setup(cwd = process.cwd()) {
+async function setup(cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-mcp-proj-'))) {
   const hub = new Registry();
   const server = createMcpServer(hub, { id: 's1', cwd, ancestors: [] });
   const [a, b] = InMemoryTransport.createLinkedPair();

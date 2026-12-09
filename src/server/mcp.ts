@@ -463,6 +463,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
 
   /** 只读打开同一项目里的另一个画布（旧迭代）：不绑定、不持锁。 */
   const peek = (id: string): Canvas => {
+    if (!hub.exists(id)) hub.syncProject(ctx.cwd);
     if (!hub.exists(id)) throw new CanvasError(`画布 ${id} 不存在`, 'not_found');
     return hub.get(id);
   };
@@ -474,6 +475,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
     }
     // 尝试别名与环境变量自动绑定
     const host = hub.hostSessionFor(ctx.ancestors);
+    if (ctx.envCanvas && !hub.exists(ctx.envCanvas)) hub.syncProject(ctx.cwd);
     const id = (host && hub.lookupAlias(host)) || (ctx.envCanvas && hub.exists(ctx.envCanvas) ? ctx.envCanvas : undefined);
     if (id) {
       ctx.canvasId = id;
@@ -537,7 +539,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
       .recent(c.meta.cwd, 8)
       .map((r) => r.canvas_id)
       .filter((id) => id !== c.id);
-    const used = recentUsage(others);
+    const used = recentUsage(others, (id) => hub.dirOf(id));
     const cards = suggestDirections({ brief, avoidColors: used.colors, avoidArchetypes: used.archetypes });
     // 记下最近几批：用户没选风格时，AI 选中的那张所在批次的其余卡片成为 Tweaks 里的备选风格
     if (cards.length) {
@@ -770,6 +772,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
     },
     async (args) => {
       try {
+        hub.syncProject(ctx.cwd);
         if (args.brief) ctx.brief = args.brief;
         let switched: Json | undefined;
         if (ctx.canvasId && ((args.canvas_id && args.canvas_id !== ctx.canvasId) || args.new)) {
@@ -891,6 +894,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
     },
     async (args) => {
       try {
+        hub.syncProject(ctx.cwd);
         if (args.brief) ctx.brief = args.brief;
         const c = ctx.canvasId ? hub.get(ctx.canvasId) : undefined;
         if (args.pick) {
@@ -1049,7 +1053,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
         });
         /** 保存后安装到当前画布（需要编辑锁）。 */
         const saveAndInstall = async (ds: DesignSystem, note: string, extra: Json = {}): Promise<CallToolResult> => {
-          const saved = saveSystem(ds);
+          const saved = saveSystem(ds, true, cwd);
           if (args.make_default !== false) setDefaultSystem(cwd, saved.id);
           if (!c) return ok(report(saved, { installed: false, note: '尚未绑定画布：已保存为项目系统，canvas_open 后首次写入时自动安装', ...extra }));
           return write(async (cv) => {
@@ -1168,7 +1172,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
             const introduced = auditContrast(next).filter((b) => !before.has(`${b.theme}|${b.fg}|${b.bg}`));
             const extra = introduced.length ? { contrast_regressions: introduced.map((b) => `${b.theme}：${b.fg} 对 ${b.bg} 只有 ${b.ratio}:1（要求 ${b.min}:1）`) } : {};
             if (c && c.meta.system?.id === ds.id) return saveAndInstall(next, `更新设计系统「${ds.name}」`, extra);
-            const saved = saveSystem(next);
+            const saved = saveSystem(next, true, cwd);
             return ok(report(saved, extra));
           }
           case 'save_components': {
@@ -1179,7 +1183,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
             if (missing.length) throw new CanvasError(`画布里没有组件 ${missing.join('、')}（有 ${Object.keys(c.doc.components).join('、') || '无'}）`, 'not_found');
             const next: DesignSystem = { ...ds, components: { ...ds.components } };
             for (const n of names) next.components[n] = { ...clone(c.doc.components[n]), ...(args.usage?.[n] ? { usage: args.usage[n] } : ds.components[n]?.usage ? { usage: ds.components[n].usage } : {}) };
-            const saved = saveSystem(next);
+            const saved = saveSystem(next, true, cwd);
             if (c.meta.system?.id === saved.id) {
               c.meta.system.version = saved.version;
               c.saveMeta();
@@ -1551,6 +1555,7 @@ export function createMcpServer(hub: Registry, ctx: SessionCtx): McpServer {
       write(async (c) => {
         if (args.from) {
           if (args.from.canvas_id === c.id) throw new CanvasError('from.canvas_id 是本画布；复制本画布的页面请用 design_read + frame_create');
+          if (!hub.exists(args.from.canvas_id)) hub.syncProject(ctx.cwd);
           const { canvas: src } = foreignFrame(hub, args.from.canvas_id, args.from.frame_id);
           const r = copyFrameOps(src, args.from.frame_id, c, { name: args.name, index: args.index });
           c.meta.basedOn = { ...c.meta.basedOn, [r.frameId]: { canvas: src.id, frame: args.from.frame_id, rev: src.doc.rev } };

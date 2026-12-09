@@ -120,7 +120,7 @@ scripts/         开发辅助：import-presets.ts 生成内置预设目录，bui
   守护进程只给出路径与摘要，内容由 AI 用自己的读文件工具读取，所以 skill 引用的同目录文件也能读到。
 - **设计系统（参照 Claude Design）**：设计依据是一个与画布分开保存、同一项目共用的设计系统（`design_system` 工具，`src/core/designSystem.ts`、`src/server/design/systems.ts`）。
   - 内容：颜色按主题（明暗、配色或风格）各存一值并写明用途与对比度检查对象，风格主题另外覆盖字体、圆角与阴影（`DsTheme.tokens`）；字阶加组合文字样式（字号 + 行高 + 字重 + 字体，`text_styles` 给出可直接写进 style 的字段）；间距、圆角、阴影；组件定义；品牌说明（概念、母题、记忆点、形状、版式、不要做的事）。
-  - 存放：`~/.penhold/systems/<id>/`，含 `system.json` 与生成的 `README.md`（品牌手册，AI 先读它）、`tokens.css`（`:root` 为默认主题，其余主题写在 `[data-theme=…]`）、`tokens.json`（Claude Design 的令牌格式）。`systems/index.json` 记录各项目目录的默认系统。
+  - 存放：本机缓存位于 `~/.penhold/systems/<id>/`，含 `system.json` 与生成的 `README.md`（品牌手册，AI 先读它）、`tokens.css`（`:root` 为默认主题，其余主题写在 `[data-theme=…]`）、`tokens.json`（Claude Design 的令牌格式）。关联项目的设计系统同时同步写入项目根的 `.penhold/systems/<id>/`（默认系统记在 `.penhold/systems/default.json`），随 git 提交后其他机器打开同一项目会自动发现。`~/.penhold/systems/index.json` 记录本机各项目目录的默认系统。
   - 来源：`create` 由方向卡片生成（按风格原型的信息密度定字阶、间距与字重，修正对比度；明暗、配色与备选风格见下方 Tweaks 一节）、由内置预设或画布现有令牌整理；`import` 从 CSS 变量（Tailwind v4 `@theme`、shadcn 的 HSL 三元组、`.dark` / `prefers-color-scheme` 暗色块）或 Claude Design 的 tokens.json 导入，取值照抄，不达标的对比度只列出不改。
   - 安装：画布记录 `session.json` 的 `system`（id、版本、主题），选定主题展开成扁平令牌写入 `doc.tokens`，系统里的组件一并复制。项目有默认系统时，新画布不再出方向卡片与问卷，首次写入（含 `design_plan`）时自动安装。`theme` 切换主题；`update` 按名字合并修改系统并重装到当前画布；对已安装系统的令牌直接 `tokens_set` 会返回 `system_drift` 提醒。
   - `save_components` 把画布里的组件存进系统；`export` 写到项目的 `design-system/`，提交进仓库后其他机器打开同一项目自动发现（版本更新的覆盖本机副本）。

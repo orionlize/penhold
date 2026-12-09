@@ -81,7 +81,7 @@ claude mcp add penhold -- node /绝对路径/penhold/dist/server/cli.js`}</Code>
 
       <H2 id="uninstall">卸载</H2>
       <Code lang="bash">{`claude mcp remove penhold
-rm -rf ~/.penhold      # 同时删除所有画布与设计系统，请先备份需要的稿子`}</Code>
+rm -rf ~/.penhold      # 删除全局运行态与缓存（各项目 .penhold/ 下的设计稿不受影响）`}</Code>
     </>
   );
 }

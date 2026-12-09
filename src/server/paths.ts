@@ -26,6 +26,90 @@ export const HOST_SESSIONS_DIR = path.join(HOME, 'host-sessions');
 export const LOG_FILE = path.join(HOME, 'daemon.log');
 export const canvasDir = (id: string) => path.join(CANVASES_DIR, id);
 
+/** 项目本地设计数据目录名（默认 .penhold，可通过 DESIGN_MCP_PROJECT_DIR 覆盖）。 */
+export const PROJECT_DATA_DIR_NAME = process.env.DESIGN_MCP_PROJECT_DIR?.trim() || '.penhold';
+
+const PROJECT_GITIGNORE = `# penhold-mcp local runtime files (not committed to git)
+*.tmp
+**/.lock
+**/ui.json
+**/ops.jsonl
+**/changes.jsonl
+**/user_base.json
+**/snapshots/
+**/exports/
+**/design.v*.bak.json
+`;
+
+/**
+ * 解析工作目录所属的项目根目录：
+ * - 若目录不存在或不是目录，返回 null（回退到全局 ~/.penhold）。
+ * - 向上最多 8 层查找 .git（兼容 git worktree 的文件形式），找到即返回仓库根。
+ * - 非 git 仓库则返回该目录本身。
+ * - 若结果与家目录或全局 HOME 冲突，返回 null，避免把 ~/.penhold 当作项目目录。
+ */
+export function projectRoot(cwd?: string): string | null {
+  if (!cwd) return null;
+  let resolved: string;
+  try {
+    resolved = path.resolve(cwd);
+    if (!fs.statSync(resolved).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const home = path.resolve(os.homedir());
+  let d = resolved;
+  let gitRoot: string | null = null;
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(d, '.git'))) {
+      gitRoot = d;
+      break;
+    }
+    if (d === home) break;
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  const root = gitRoot ?? resolved;
+  if (root === home) return null;
+  if (path.resolve(path.join(root, PROJECT_DATA_DIR_NAME)) === path.resolve(HOME)) return null;
+  return root;
+}
+
+export function projectDataDir(cwd?: string): string | null {
+  const root = projectRoot(cwd);
+  return root ? path.join(root, PROJECT_DATA_DIR_NAME) : null;
+}
+
+export function projectCanvasesDir(cwd?: string): string | null {
+  const dir = projectDataDir(cwd);
+  return dir ? path.join(dir, 'canvases') : null;
+}
+
+export function projectSystemsDir(cwd?: string): string | null {
+  const dir = projectDataDir(cwd);
+  return dir ? path.join(dir, 'systems') : null;
+}
+
+/** 确保项目 .penhold/.gitignore 存在，忽略本地运行态文件，只让设计稿、批注、资源与设计系统跟随 git 提交。 */
+export function ensureProjectGitignore(dataDir: string) {
+  ensureDir(dataDir);
+  const file = path.join(dataDir, '.gitignore');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, PROJECT_GITIGNORE);
+}
+
+/** 移动目录（支持跨文件系统，rename 遇 EXDEV 时退回复制 + 删除）。 */
+export function moveDir(src: string, dest: string) {
+  ensureDir(path.dirname(dest));
+  try {
+    fs.renameSync(src, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+    fs.cpSync(src, dest, { recursive: true });
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+}
+
 /** 包根目录（含 package.json）。 */
 export const PKG_ROOT = (() => {
   let d = path.dirname(fileURLToPath(import.meta.url));

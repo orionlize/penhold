@@ -4,7 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Canvas, CanvasError } from './canvas.js';
 import { openBrowser } from '../browser.js';
-import { CANVASES_DIR, HOST_SESSIONS_DIR, INDEX_FILE, TRASH_DIR, canvasDir, ensureDir, readJson, writeJsonAtomic } from '../paths.js';
+import { syncProjectSystems } from '../design/systems.js';
+import {
+  CANVASES_DIR,
+  HOST_SESSIONS_DIR,
+  INDEX_FILE,
+  TRASH_DIR,
+  canvasDir,
+  ensureDir,
+  ensureProjectGitignore,
+  moveDir,
+  projectCanvasesDir,
+  projectDataDir,
+  projectRoot,
+  readJson,
+  writeJsonAtomic,
+} from '../paths.js';
 
 export interface IndexEntry {
   title: string;
@@ -12,6 +27,8 @@ export interface IndexEntry {
   aliases: string[];
   createdAt: number;
   updatedAt: number;
+  /** 画布实际存储目录（项目本地 <project>/.penhold/canvases/<id> 或全局 ~/.penhold/canvases/<id>）。 */
+  dir?: string;
 }
 
 interface IndexFile {
@@ -31,17 +48,19 @@ export class Registry {
   constructor() {
     ensureDir(CANVASES_DIR);
     this.index = readJson<IndexFile>(INDEX_FILE, { canvases: {}, aliases: {} });
-    // 索引缺失的画布目录补登记
+    // 索引缺失的全局画布目录补登记
     for (const id of fs.readdirSync(CANVASES_DIR)) {
       if (!UUID_RE.test(id) || this.index.canvases[id]) continue;
+      const dir = canvasDir(id);
       const meta = readJson<{ title?: string; cwd?: string; createdAt?: number; updatedAt?: number } | null>(
-        path.join(canvasDir(id), 'session.json'),
+        path.join(dir, 'session.json'),
         null,
       );
       if (meta)
         this.index.canvases[id] = {
           title: meta.title ?? '未命名画布',
           cwd: meta.cwd ?? '',
+          dir,
           aliases: [],
           createdAt: meta.createdAt ?? Date.now(),
           updatedAt: meta.updatedAt ?? Date.now(),
@@ -53,18 +72,123 @@ export class Registry {
     writeJsonAtomic(INDEX_FILE, this.index, true);
   }
 
+  /** 画布的实际目录（项目本地目录优先，兼容旧版全局目录）。 */
+  dirOf(id: string): string {
+    return this.index.canvases[id]?.dir ?? canvasDir(id);
+  }
+
+  private isProjectDir(dir: string): boolean {
+    return path.resolve(path.dirname(dir)) !== path.resolve(CANVASES_DIR);
+  }
+
   exists(id: string) {
-    return UUID_RE.test(id) && fs.existsSync(path.join(canvasDir(id), 'session.json'));
+    if (!UUID_RE.test(id)) return false;
+    const dir = this.dirOf(id);
+    return fs.existsSync(path.join(dir, 'session.json')) || fs.existsSync(path.join(dir, 'design.json'));
+  }
+
+  /**
+   * 扫描项目本地的 .penhold/canvases/ 与 .penhold/systems/，把 git 里的历史画布与设计系统同步进索引。
+   * 返回解析出的项目根目录（非有效项目目录时返回 null）。
+   */
+  syncProject(cwd: string): string | null {
+    const root = projectRoot(cwd);
+    if (!root) return null;
+    syncProjectSystems(root);
+    const cdir = projectCanvasesDir(root);
+    if (!cdir) return root;
+    const resolvedCdir = path.resolve(cdir);
+    const found = new Set<string>();
+    let dirty = false;
+    if (fs.existsSync(cdir)) {
+      let entries: string[] = [];
+      try {
+        entries = fs.readdirSync(cdir);
+      } catch {}
+      for (const id of entries) {
+        if (!UUID_RE.test(id)) continue;
+        const dir = path.join(cdir, id);
+        const sessionFile = path.join(dir, 'session.json');
+        const designFile = path.join(dir, 'design.json');
+        const hasSession = fs.existsSync(sessionFile);
+        const hasDesign = fs.existsSync(designFile);
+        if (!hasSession && !hasDesign) continue;
+        found.add(id);
+        const meta = hasSession
+          ? readJson<{ title?: string; createdAt?: number; updatedAt?: number } | null>(sessionFile, null)
+          : null;
+        let mtime = 0;
+        try {
+          if (hasDesign) mtime = Math.max(mtime, Math.floor(fs.statSync(designFile).mtimeMs));
+          if (hasSession) mtime = Math.max(mtime, Math.floor(fs.statSync(sessionFile).mtimeMs));
+        } catch {}
+        let title = meta?.title;
+        if (!title && hasDesign) {
+          const doc = readJson<{ frames?: Array<{ name?: string }> } | null>(designFile, null);
+          title = doc?.frames?.[0]?.name;
+        }
+        const prev = this.index.canvases[id];
+        const next: IndexEntry = {
+          title: title || prev?.title || '未命名画布',
+          cwd: root,
+          dir,
+          aliases: prev?.aliases ?? [],
+          createdAt: meta?.createdAt ?? prev?.createdAt ?? (mtime || Date.now()),
+          updatedAt: Math.max(meta?.updatedAt ?? 0, mtime, prev?.updatedAt ?? 0) || Date.now(),
+        };
+        if (
+          !prev ||
+          prev.dir !== next.dir ||
+          prev.cwd !== next.cwd ||
+          prev.title !== next.title ||
+          prev.updatedAt !== next.updatedAt
+        ) {
+          this.index.canvases[id] = next;
+          dirty = true;
+        }
+      }
+    }
+    // 清理已被 git 删除或切分支移除的本地画布索引
+    for (const [id, e] of Object.entries(this.index.canvases)) {
+      if (!e.dir || path.resolve(path.dirname(e.dir)) !== resolvedCdir) continue;
+      if (found.has(id)) continue;
+      const open = this.open.get(id);
+      if (open && !open.lock) {
+        open.close();
+        this.open.delete(id);
+      }
+      delete this.index.canvases[id];
+      dirty = true;
+    }
+    if (dirty) this.saveIndex();
+    return root;
   }
 
   get(id: string): Canvas {
     const c = this.open.get(id);
-    if (c) return c;
+    if (c) {
+      if (!this.exists(id)) {
+        c.close();
+        this.open.delete(id);
+        throw new CanvasError(`画布 ${id} 不存在`, 'not_found');
+      }
+      if (c.reloadIfChangedOnDisk()) {
+        const e = this.index.canvases[id];
+        if (e) {
+          e.title = c.meta.title;
+          e.updatedAt = c.meta.updatedAt;
+          this.scheduleIndexSave();
+        }
+      }
+      return c;
+    }
     if (!this.exists(id)) throw new CanvasError(`画布 ${id} 不存在`, 'not_found');
-    return this.load(id);
+    const e = this.index.canvases[id];
+    const dir = this.dirOf(id);
+    return this.load(id, { cwd: e?.cwd, dir, projectLocal: this.isProjectDir(dir) });
   }
 
-  private load(id: string, init?: { title?: string; cwd?: string }): Canvas {
+  private load(id: string, init?: { title?: string; cwd?: string; dir?: string; projectLocal?: boolean }): Canvas {
     const c = new Canvas(id, init);
     c.onChange = () => {
       const e = this.index.canvases[id];
@@ -87,8 +211,26 @@ export class Registry {
 
   create(init: { title?: string; cwd: string }): Canvas {
     const id = crypto.randomUUID();
-    const c = this.load(id, init);
-    this.index.canvases[id] = { title: c.meta.title, cwd: init.cwd, aliases: [], createdAt: Date.now(), updatedAt: Date.now() };
+    const root = projectRoot(init.cwd);
+    let dir: string;
+    let effectiveCwd = init.cwd;
+    if (root) {
+      const dataDir = projectDataDir(root)!;
+      ensureProjectGitignore(dataDir);
+      dir = path.join(dataDir, 'canvases', id);
+      effectiveCwd = root;
+    } else {
+      dir = canvasDir(id);
+    }
+    const c = this.load(id, { title: init.title, cwd: effectiveCwd, dir, projectLocal: !!root });
+    this.index.canvases[id] = {
+      title: c.meta.title,
+      cwd: effectiveCwd,
+      dir,
+      aliases: [],
+      createdAt: c.meta.createdAt,
+      updatedAt: c.meta.updatedAt,
+    };
     this.saveIndex();
     return c;
   }
@@ -100,10 +242,11 @@ export class Registry {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  /** 当前工作目录下最近的画布（兜底规则）。 */
+  /** 当前工作目录（所属项目）下最近的画布；先扫描项目本地 .penhold/canvases/。 */
   recent(cwd: string, limit = 8) {
+    const root = this.syncProject(cwd);
     return this.list()
-      .filter((c) => c.cwd === cwd)
+      .filter((c) => c.cwd === cwd || (root !== null && (c.cwd === root || projectRoot(c.cwd) === root)))
       .slice(0, limit)
       .map(({ id, title, updatedAt }) => ({ canvas_id: id, title, updated_at: new Date(updatedAt).toISOString() }));
   }
@@ -167,20 +310,26 @@ export class Registry {
     const src = this.get(id);
     src.flush();
     const nid = crypto.randomUUID();
-    const dest = canvasDir(nid);
-    fs.cpSync(src.dir, dest, { recursive: true, filter: (p) => !p.endsWith('.lock') });
+    const dest = path.join(path.dirname(src.dir), nid);
+    const skip = new Set(['.lock', 'ui.json', 'ops.jsonl', 'changes.jsonl', 'user_base.json', 'snapshots', 'exports']);
+    fs.cpSync(src.dir, dest, { recursive: true, filter: (p) => !skip.has(path.basename(p)) });
     const meta = readJson<Record<string, unknown>>(path.join(dest, 'session.json'), {});
     const doc = readJson<Record<string, unknown>>(path.join(dest, 'design.json'), {});
     const title = `${src.meta.title} 副本`;
-    writeJsonAtomic(path.join(dest, 'session.json'), { ...meta, canvasId: nid, title, aliases: [], createdAt: Date.now(), updatedAt: Date.now() }, true);
-    if (doc.canvasId) writeJsonAtomic(path.join(dest, 'design.json'), { ...doc, canvasId: nid });
-    this.index.canvases[nid] = { ...this.index.canvases[id], title, aliases: [], createdAt: Date.now(), updatedAt: Date.now() };
+    const now = Date.now();
+    const nextMeta = src.projectLocal
+      ? { ...meta, canvasId: nid, title, cwd: undefined, aliases: undefined, createdAt: now, updatedAt: now }
+      : { ...meta, canvasId: nid, title, aliases: [], createdAt: now, updatedAt: now };
+    writeJsonAtomic(path.join(dest, 'session.json'), nextMeta, true);
+    if (doc.canvasId) writeJsonAtomic(path.join(dest, 'design.json'), { ...doc, canvasId: nid }, true);
+    this.index.canvases[nid] = { ...this.index.canvases[id], title, dir: dest, aliases: [], createdAt: now, updatedAt: now };
     this.saveIndex();
     return nid;
   }
 
   /** 删除 = 移入回收站，不直接抹除。 */
   trash(id: string) {
+    const dir = this.dirOf(id);
     const c = this.open.get(id);
     if (c) {
       if (c.clients.size) for (const ws of c.clients) ws.close(4000, 'canvas deleted');
@@ -188,7 +337,7 @@ export class Registry {
       this.open.delete(id);
     }
     ensureDir(TRASH_DIR);
-    fs.renameSync(canvasDir(id), path.join(TRASH_DIR, `${id}-${Date.now()}`));
+    moveDir(dir, path.join(TRASH_DIR, `${id}-${Date.now()}`));
     delete this.index.canvases[id];
     for (const [k, v] of Object.entries(this.index.aliases)) if (v === id) delete this.index.aliases[k];
     this.saveIndex();

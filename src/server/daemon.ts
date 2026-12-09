@@ -266,6 +266,11 @@ export async function runDaemon() {
 
       // 管理 API
       if (p === '/api/canvases' && req.method === 'GET') return send(res, 200, hub.list());
+      if (p === '/api/projects/sync' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}');
+        const root = typeof body.cwd === 'string' ? hub.syncProject(body.cwd) : null;
+        return send(res, 200, { ok: true, root });
+      }
       if (p === '/api/fonts' && req.method === 'GET') return send(res, 200, await listFonts());
       let m = /^\/api\/canvases\/([0-9a-f-]{36})\/(rename|duplicate|delete|versions|restore|doc)$/.exec(p);
       if (m) {

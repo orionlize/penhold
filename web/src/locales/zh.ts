@@ -85,7 +85,7 @@ export const zh = {
   "home.round": "第 {n} 轮",
   "home.confirmDelete": "把“{title}”移入回收站（~/.penhold/trash/）？",
   "home.empty": "还没有画布。在 AI 对话中让它“画一个页面”即可创建。",
-  "home.intro": "AI 通过 MCP 绘制的设计稿。每个画布对应一个 AI 会话，数据保存在 ~/.penhold/。",
+  "home.intro": "AI 通过 MCP 绘制的设计稿。项目画布保存在项目目录 .penhold/ 下（可随 git 提交），全局索引在 ~/.penhold/。",
   "home.loadFailed": "加载失败 HTTP {status}",
   "home.newName": "新名称",
   "home.online": "在线",
