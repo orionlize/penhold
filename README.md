@@ -88,7 +88,8 @@ Claude Code 压缩上下文后，AI 可能丢掉画布 id。在项目的 `.claud
 
 | 变量 | 说明 |
 | --- | --- |
-| `DESIGN_MCP_HOME` | 数据目录，默认 `~/.penhold`（旧版的 `~/.design-mcp` 首次运行时自动迁移过来） |
+| `DESIGN_MCP_HOME` | 全局运行态目录（守护进程、索引、回收站等），默认 `~/.penhold`（旧版的 `~/.design-mcp` 首次运行时自动迁移过来） |
+| `DESIGN_MCP_PROJECT_DIR` | 项目本地设计数据目录名，默认 `.penhold`（位于项目根目录 / git 仓库根，设计稿与设计系统存于此处并可随 git 提交） |
 | `DESIGN_MCP_PORT` | 起始端口，默认 4470 |
 | `DESIGN_MCP_CANVAS` | 固定绑定某个画布 |
 | `DESIGN_MCP_NO_BROWSER=1` | 不自动打开浏览器（手动打开 URL） |
@@ -103,7 +104,7 @@ AI 会自动读取项目里已有的设计规范：设计相关的 skill（项�
 
 ## 隐私
 
-守护进程只监听 `127.0.0.1`，画布、设计系统与导出文件都保存在 `~/.penhold`。唯一的外部请求是 `design_image` 找图（发送搜索词到 Openverse，可用 `DESIGN_MCP_IMAGES=off` 关闭）以及下载你或 AI 指定的图片。
+守护进程只监听 `127.0.0.1`。项目的设计稿、批注、图片资源与设计系统保存在项目根目录的 `.penhold/` 下（自动生成 `.penhold/.gitignore` 忽略锁文件、视图状态与操作日志，便于直接跟随 git 提交；其他机器拉取仓库后 MCP 会自动从本地读取历史设计）；全局运行态（守护进程、令牌、索引、回收站）保存在 `~/.penhold`。唯一的外部请求是 `design_image` 找图（发送搜索词到 Openverse，可用 `DESIGN_MCP_IMAGES=off` 关闭）以及下载你或 AI 指定的图片。
 
 ## 从源码运行
 

@@ -104,6 +104,8 @@ export class Canvas {
   meta: SessionMeta;
   ui: UiState;
   readonly dir: string;
+  readonly projectLocal: boolean;
+  private designMtimeMs = 0;
   clients = new Set<WebSocket>();
   lock: Lock | null = null;
   /** 锁因空闲超时释放时暂存的规划：AI 多半还在生成内容，同一会话再次写入时恢复，空画板不回收。 */
@@ -145,28 +147,37 @@ export class Canvas {
   private briefWaiters: Array<() => void> = [];
   private briefReroll?: (form: BriefForm) => BriefForm;
 
-  constructor(public readonly id: string, init?: { title?: string; cwd?: string }) {
-    this.dir = canvasDir(id);
+  constructor(public readonly id: string, init?: { title?: string; cwd?: string; dir?: string; projectLocal?: boolean }) {
+    this.dir = init?.dir ?? canvasDir(id);
+    this.projectLocal = init?.projectLocal ?? false;
     const existed = fs.existsSync(path.join(this.dir, 'session.json'));
     ensureDir(path.join(this.dir, 'snapshots'));
     ensureDir(path.join(this.dir, 'assets', 'images'));
     ensureDir(path.join(this.dir, 'exports'));
     this.acquireDirLock();
     const now = Date.now();
-    this.meta = readJson<SessionMeta>(path.join(this.dir, 'session.json'), {
+    const rawMeta = readJson<Partial<SessionMeta>>(path.join(this.dir, 'session.json'), {});
+    this.meta = {
       canvasId: id,
-      title: init?.title ?? '未命名画布',
-      createdAt: now,
-      updatedAt: now,
-      cwd: init?.cwd ?? process.cwd(),
-      aliases: [],
-      schemaVersion: SCHEMA_VERSION,
-    });
+      title: rawMeta.title ?? init?.title ?? '未命名画布',
+      createdAt: rawMeta.createdAt ?? now,
+      updatedAt: rawMeta.updatedAt ?? now,
+      cwd: this.projectLocal ? (init?.cwd ?? rawMeta.cwd ?? process.cwd()) : (rawMeta.cwd ?? init?.cwd ?? process.cwd()),
+      aliases: Array.isArray(rawMeta.aliases) ? rawMeta.aliases : [],
+      schemaVersion: rawMeta.schemaVersion ?? SCHEMA_VERSION,
+      ...(rawMeta.preset ? { preset: rawMeta.preset } : {}),
+      ...(rawMeta.direction ? { direction: rawMeta.direction } : {}),
+      ...(rawMeta.offered ? { offered: rawMeta.offered } : {}),
+      ...(rawMeta.brief ? { brief: rawMeta.brief } : {}),
+      ...(rawMeta.system ? { system: rawMeta.system } : {}),
+      ...(rawMeta.basedOn ? { basedOn: rawMeta.basedOn } : {}),
+    };
     this.ui = readJson<UiState>(path.join(this.dir, 'ui.json'), { zoom: 1, panX: 40, panY: 40, selection: [], panels: {} });
     const base = readJson<{ rev: number; base: Record<string, unknown> }>(path.join(this.dir, 'user_base.json'), { rev: 0, base: {} });
     this.userBase = new Map(Object.entries(base.base));
     this.baseRev = base.rev;
     this.doc = this.loadDoc();
+    this.designMtimeMs = this.readDesignMtime();
     this.notes = readJson<Annotation[]>(path.join(this.dir, 'annotations.json'), []);
     if (!existed) this.saveMeta();
   }
@@ -190,35 +201,91 @@ export class Canvas {
     } catch {}
   }
 
+  private readDesignMtime(): number {
+    try {
+      return fs.statSync(path.join(this.dir, 'design.json')).mtimeMs;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** 若磁盘上的 design.json 被外部修改（如 git pull / checkout），在空闲无未落盘改动时重新加载。 */
+  reloadIfChangedOnDisk(): boolean {
+    if (this.lock || this.saveTimer || this.notesTimer) return false;
+    const mtime = this.readDesignMtime();
+    if (!mtime || mtime <= this.designMtimeMs) return false;
+    this.userUndo = [];
+    this.userRedo = [];
+    this.changes = [];
+    this.lastChange.clear();
+    this.txSinceCheckpoint = 0;
+    const base = readJson<{ rev: number; base: Record<string, unknown> }>(path.join(this.dir, 'user_base.json'), { rev: 0, base: {} });
+    this.userBase = new Map(Object.entries(base.base));
+    this.baseRev = base.rev;
+    this.doc = this.loadDoc();
+    this.designMtimeMs = mtime;
+    this.notes = readJson<Annotation[]>(path.join(this.dir, 'annotations.json'), []);
+    const rawMeta = readJson<Partial<SessionMeta> | null>(path.join(this.dir, 'session.json'), null);
+    if (rawMeta) {
+      this.meta = {
+        ...this.meta,
+        ...rawMeta,
+        cwd: this.projectLocal ? this.meta.cwd : (rawMeta.cwd ?? this.meta.cwd),
+        aliases: this.projectLocal ? this.meta.aliases : (rawMeta.aliases ?? this.meta.aliases),
+      };
+    }
+    if (this.clients.size) {
+      this.broadcast({ t: 'init', doc: this.doc, lock: this.lockInfo(), pages: this.lockMsg().pages, ui: this.ui, title: this.meta.title, ...this.undoInfo(), notes: this.notes, brief: this.briefForm, themeInfo: this.themeInfo() });
+    }
+    return true;
+  }
+
   private loadDoc(): DesignDoc {
     const file = path.join(this.dir, 'design.json');
+    const designExists = fs.existsSync(file);
     let doc = readJson<DesignDoc | null>(file, null) ?? emptyDoc(this.id);
     if (doc.schemaVersion !== SCHEMA_VERSION) doc = this.migrate(doc);
     // 重放日志
     const opsFile = path.join(this.dir, 'ops.jsonl');
-    const lines = fs.existsSync(opsFile) ? fs.readFileSync(opsFile, 'utf8').split('\n') : [];
+    const opsExists = fs.existsSync(opsFile);
+    let designMtime = 0;
+    let opsMtime = 0;
+    try {
+      if (designExists) designMtime = fs.statSync(file).mtimeMs;
+    } catch {}
+    try {
+      if (opsExists) opsMtime = fs.statSync(opsFile).mtimeMs;
+    } catch {}
+    const lines = opsExists ? fs.readFileSync(opsFile, 'utf8').split('\n') : [];
+    const txs: Transaction[] = [];
     for (const line of lines) {
       if (!line.trim()) continue;
-      let tx: Transaction;
       try {
-        tx = JSON.parse(line);
+        txs.push(JSON.parse(line));
       } catch {
         continue; // 未写完的最后一行
       }
-      this.trackUndo(tx);
-      this.txSinceCheckpoint++;
-      if (tx.rev <= doc.rev) continue;
-      try {
-        applyOps(doc, tx.ops);
-        doc.rev = tx.rev;
-        if (tx.rev > this.baseRev) this.trackBase(tx);
-      } catch (e) {
-        console.error(`[canvas ${this.id}] 重放 rev ${tx.rev} 失败：${(e as Error).message}`);
-        break;
+    }
+    // design.json 比 ops.jsonl 新且 rev 不一致时（如 git checkout / pull 切换了设计稿），跳过过期的本地日志
+    const lastTxRev = txs.length ? txs[txs.length - 1].rev : 0;
+    const opsStale = designExists && designMtime > opsMtime + 10 && lastTxRev !== doc.rev;
+    if (!opsStale) {
+      for (const tx of txs) {
+        this.trackUndo(tx);
+        this.txSinceCheckpoint++;
+        if (tx.rev <= doc.rev) continue;
+        try {
+          applyOps(doc, tx.ops);
+          doc.rev = tx.rev;
+          if (tx.rev > this.baseRev) this.trackBase(tx);
+        } catch (e) {
+          console.error(`[canvas ${this.id}] 重放 rev ${tx.rev} 失败：${(e as Error).message}`);
+          break;
+        }
       }
     }
     const chFile = path.join(this.dir, 'changes.jsonl');
-    if (fs.existsSync(chFile)) {
+    if (fs.existsSync(chFile) && !opsStale) {
       for (const line of fs.readFileSync(chFile, 'utf8').split('\n')) {
         if (!line.trim()) continue;
         try {
@@ -286,7 +353,9 @@ export class Canvas {
 
   saveMeta() {
     this.meta.updatedAt = Date.now();
-    writeJsonAtomic(path.join(this.dir, 'session.json'), this.meta, true);
+    // 项目本地画布不把本机路径 cwd 与本地会话 aliases 写入 session.json，保持 git diff 干净可移植
+    const data = this.projectLocal ? { ...this.meta, cwd: undefined, aliases: undefined } : this.meta;
+    writeJsonAtomic(path.join(this.dir, 'session.json'), data, true);
   }
 
   private scheduleSave() {
@@ -297,7 +366,8 @@ export class Canvas {
   saveNow() {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
-    writeJsonAtomic(path.join(this.dir, 'design.json'), this.doc);
+    writeJsonAtomic(path.join(this.dir, 'design.json'), this.doc, true);
+    this.designMtimeMs = this.readDesignMtime();
     writeJsonAtomic(path.join(this.dir, 'user_base.json'), { rev: this.baseRev, base: Object.fromEntries(this.userBase) });
   }
 
@@ -317,8 +387,13 @@ export class Canvas {
 
   flush() {
     if (this.saveTimer) this.saveNow();
+    if (this.notesTimer) {
+      clearTimeout(this.notesTimer);
+      this.saveNotes();
+    }
     if (this.uiTimer) {
       clearTimeout(this.uiTimer);
+      this.uiTimer = undefined;
       writeJsonAtomic(path.join(this.dir, 'ui.json'), this.ui);
     }
   }
@@ -694,6 +769,7 @@ export class Canvas {
     this.lock = null;
     this.broadcast(this.lockMsg());
     this.broadcast({ t: 'tx', rev: this.doc.rev, origin: 'ai', ops: [], ...this.undoInfo() });
+    if (reason !== 'timeout') this.flush();
   }
 
   /** 结束本轮时删掉规划新建、却始终没画内容的空画板（骨架屏不能留在画布上）。 */
@@ -1062,7 +1138,7 @@ export class Canvas {
 
   private saveNotes() {
     this.notesTimer = undefined;
-    writeJsonAtomic(path.join(this.dir, 'annotations.json'), this.notes);
+    writeJsonAtomic(path.join(this.dir, 'annotations.json'), this.notes, true);
   }
 
   close() {

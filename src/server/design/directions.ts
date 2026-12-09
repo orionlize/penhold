@@ -805,17 +805,18 @@ export interface DirectionRecord {
 }
 
 /** 同项目其他画布已用过的主色与方向原型，用来让新画布避开。 */
-export function recentUsage(canvasIds: string[]): { colors: string[]; archetypes: string[] } {
+export function recentUsage(canvasIds: string[], dirOf: (id: string) => string = canvasDir): { colors: string[]; archetypes: string[] } {
   const colors: string[] = [];
   const archetypes: string[] = [];
   for (const id of canvasIds) {
+    const dir = dirOf(id);
     try {
-      const doc = JSON.parse(fs.readFileSync(path.join(canvasDir(id), 'design.json'), 'utf8')) as { tokens?: Record<string, string> };
+      const doc = JSON.parse(fs.readFileSync(path.join(dir, 'design.json'), 'utf8')) as { tokens?: Record<string, string> };
       const c = doc.tokens?.['color.primary'];
       if (c && /^#[0-9a-f]{6}$/i.test(c)) colors.push(c);
     } catch {}
     try {
-      const meta = JSON.parse(fs.readFileSync(path.join(canvasDir(id), 'session.json'), 'utf8')) as { direction?: { id?: string } };
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')) as { direction?: { id?: string } };
       const a = meta.direction?.id?.split(SEP)[0];
       if (a) archetypes.push(a);
     } catch {}

@@ -18,6 +18,12 @@ async function main() {
       const { ensureDaemon } = await import('./proxy.js');
       const { openBrowser } = await import('./server/browser.js');
       const info = await ensureDaemon();
+      await fetch(`http://127.0.0.1:${info.port}/api/projects/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cwd: process.cwd() }),
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => {});
       const url = `http://127.0.0.1:${info.port}/${process.argv[3] ? `c/${process.argv[3]}` : ''}`;
       console.log(url);
       openBrowser(url);

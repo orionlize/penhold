@@ -26,7 +26,7 @@ const COPY: Record<FeatId, { title: string; body: string }> = {
   },
   system: {
     title: '设计系统跟着项目走',
-    body: '颜色、字阶、间距、组件存成项目级系统，对比度自动修正。明暗、配色和备选风格都是主题，在 Tweaks 面板随手切换；也能从你的 Tailwind / shadcn 变量直接导入。',
+    body: '颜色、字阶、间距、组件存进项目 .penhold/，随 git 一起提交，对比度自动修正。明暗、配色和备选风格都是主题，在 Tweaks 面板随手切换；也能从你的 Tailwind / shadcn 变量直接导入。',
   },
   check: {
     title: '交到你手里前，先照过镜子',
@@ -38,7 +38,7 @@ const COPY: Record<FeatId, { title: string; body: string }> = {
   },
   rounds: {
     title: '画到第十轮，画布也不臃肿',
-    body: '每轮的新页面画在同一项目的新画布上，跳到旧页面用跨画布链接，旧页面在画布上显示成只读卡片，播放和导出时也能跳过去。旧页面要改就先复制过来，旧画布保持原样；AI 每次只读本轮的稿子，更快也更省 token。',
+    body: '每轮的新页面画在项目 .penhold/ 下的新画布里，跟随 git 提交、拉下仓库即可读取历史设计。跳到旧页面用跨画布链接，旧页面在画布上显示成只读卡片，播放和导出时也能跳过去；AI 每次只读本轮的稿子，更快也更省 token。',
   },
   export: {
     title: '导出的是文件，不是链接',

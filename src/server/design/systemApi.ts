@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CanvasError } from '../canvas/canvas.js';
 import type { Registry } from '../canvas/registry.js';
-import { canvasDir, readJson } from '../paths.js';
+import { readJson } from '../paths.js';
 import { suggestDirections, systemFromDirection } from './directions.js';
 import { listSystems, loadSystem, newSystemId, removeSystem, saveSystem, setDefaultSystem, systemDefaults } from './systems.js';
 import {
@@ -253,13 +253,13 @@ export function createSystem(body: CreateInput): DesignSystem {
 
 // ---------- 列表与详情 ----------
 
-const metaSystem = (canvasId: string) => readJson<{ system?: { id: string } } | null>(path.join(canvasDir(canvasId), 'session.json'), null)?.system?.id;
+const metaSystem = (hub: Registry, canvasId: string) => readJson<{ system?: { id: string } } | null>(path.join(hub.dirOf(canvasId), 'session.json'), null)?.system?.id;
 
 /** 安装了各系统的画布。 */
 function canvasesBySystem(hub: Registry): Map<string, Array<{ id: string; title: string }>> {
   const out = new Map<string, Array<{ id: string; title: string }>>();
   for (const e of hub.list()) {
-    const sid = metaSystem(e.id);
+    const sid = metaSystem(hub, e.id);
     if (!sid) continue;
     out.set(sid, [...(out.get(sid) ?? []), { id: e.id, title: e.title }]);
   }
@@ -307,7 +307,7 @@ export function syncCanvases(hub: Registry, ds: DesignSystem): { synced: number;
   let synced = 0;
   let skipped = 0;
   for (const e of hub.list()) {
-    if (metaSystem(e.id) !== ds.id) continue;
+    if (metaSystem(hub, e.id) !== ds.id) continue;
     const c = hub.get(e.id);
     const cur = c.meta.system;
     if (!cur || cur.id !== ds.id) continue;

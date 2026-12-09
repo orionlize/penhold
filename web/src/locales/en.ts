@@ -87,7 +87,7 @@ export const en: Messages & PluralKeys = {
   "home.round": "Round {n}",
   "home.confirmDelete": "Move “{title}” to the trash (~/.penhold/trash/)?",
   "home.empty": "No canvases yet. Ask the AI in your chat to “draw a page” to create one.",
-  "home.intro": "Designs drawn by AI over MCP. Each canvas belongs to one AI session; data lives in ~/.penhold/.",
+  "home.intro": "Designs drawn by AI over MCP. Project canvases live in <project>/.penhold/ (git-friendly); global index lives in ~/.penhold/.",
   "home.loadFailed": "Failed to load (HTTP {status})",
   "home.newName": "New name",
   "home.online": "Online",

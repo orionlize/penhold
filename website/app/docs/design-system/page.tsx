@@ -100,13 +100,11 @@ export default function DesignSystem() {
 
       <H2 id="share">和团队共用</H2>
       <p>
-        设计系统默认存在 <code>~/.penhold/systems/&lt;id&gt;/</code>。让 AI 导出到项目里：
+        项目关联的设计系统会自动同步到项目根目录的 <code>.penhold/systems/&lt;id&gt;/</code>（含 <code>system.json</code>、<code>README.md</code>、
+        <code>tokens.css</code> 和 <code>tokens.json</code>），并在 <code>.penhold/systems/default.json</code> 记下默认系统。连同画布一起提交进 git 仓库后，其他人打开同一项目会自动发现并同步最新版本。
       </p>
+      <p>如果想把设计系统单独导出到项目根目录的 <code>design-system/</code>（方便前端直接引用或独立分发），也可以让 AI 导出：</p>
       <Code lang="提示词" copy={false}>{`把当前设计系统导出到项目里。`}</Code>
-      <p>
-        会写到项目根目录的 <code>design-system/</code>，包含 <code>system.json</code>、<code>README.md</code>（品牌手册）、
-        <code>tokens.css</code> 和 <code>tokens.json</code>。提交进仓库后，其他人打开同一项目会自动发现它，版本更新的会覆盖本机副本。
-      </p>
       <Code lang="tokens.css" copy={false}>{`:root {
   --color-primary: #1f6f5c;
   --color-bg: #fbfaf7;

@@ -34,7 +34,8 @@ export default function Config() {
       <Table
         head={['变量', '默认', '说明']}
         rows={[
-          ['DESIGN_MCP_HOME', '~/.penhold', '数据目录。旧版本的 ~/.design-mcp 会在首次运行时自动迁移过来'],
+          ['DESIGN_MCP_HOME', '~/.penhold', '全局运行态目录（守护进程、索引、回收站等）。旧版本的 ~/.design-mcp 会在首次运行时自动迁移过来'],
+          ['DESIGN_MCP_PROJECT_DIR', '.penhold', '项目本地设计数据目录名（位于项目根目录 / git 仓库根，画布与设计系统存于此处并可随 git 提交）'],
           ['DESIGN_MCP_PORT', '4470', '起始端口，被占用时递增'],
           ['DESIGN_MCP_NO_BROWSER', '—', '设为 1 不自动打开浏览器，需要你手动打开画布地址'],
           ['DESIGN_MCP_BROWSER_TIMEOUT_MS', '20000', '写工具等待画布页面连上的超时'],
@@ -58,21 +59,33 @@ export default function Config() {
 }`}</Code>
 
       <H2 id="data">数据目录</H2>
+      <p>
+        每个项目的设计稿与设计系统直接保存在项目根目录（git 仓库根）的 <code>.penhold/</code> 下，便于跟随代码一起提交与评审；全局运行态与索引保存在{' '}
+        <code>~/.penhold/</code>。
+      </p>
+      <Code lang="<项目根目录>/.penhold/" copy={false}>{`.gitignore           # 自动生成，忽略锁文件、视图状态、操作日志、快照与导出
+canvases/<画布 id>/
+  design.json        # 格式化 JSON 设计稿（随 git 提交）
+  session.json       # 标题、选定的方向 / 预设 / 设计系统、问卷回答（不含本机路径）
+  annotations.json   # 评论、便签、手绘与 AI 批注（随 git 提交）
+  assets/images/     # 图片资源，按内容哈希命名（随 git 提交）
+  ops.jsonl          # 本地修改日志（git 忽略，用于撤销与崩溃恢复）
+  ui.json            # 本地视口缩放、平移与选区（git 忽略）
+  snapshots/         # 本地检查点与命名版本（git 忽略）
+  exports/           # 导出的 HTML（git 忽略）
+systems/
+  default.json       # 本项目默认设计系统 id（随 git 提交）
+  <系统 id>/          # system.json、README.md、tokens.css、tokens.json（随 git 提交）`}</Code>
+      <p>
+        把 <code>.penhold/</code> 提交进仓库后，团队成员或新机器拉取代码，打开会话时 MCP 会自动扫描并读取本地的历史画布与设计系统；执行{' '}
+        <code>git pull</code> 或切换分支更新设计稿后也会自动重载。
+      </p>
       <Code lang="~/.penhold/" copy={false}>{`daemon.json          # 守护进程的 pid、端口、令牌
 token                # MCP 端点令牌（权限 600）
-index.json           # 画布索引：标题、工作目录、会话别名
+index.json           # 本机画布索引与宿主会话别名
 daemon.log           # 守护进程日志
-canvases/<画布 id>/
-  design.json        # 设计稿快照
-  ops.jsonl          # 修改日志（含逆操作，用于撤销与恢复）
-  session.json       # 标题、工作目录、选定的方向 / 预设 / 设计系统、问卷回答
-  annotations.json   # 评论、便签、手绘与 AI 批注
-  snapshots/         # 检查点与命名版本
-  assets/images/     # 图片（按内容哈希命名）
-  exports/           # 导出的 HTML
-systems/<系统 id>/    # 设计系统：system.json、README.md、tokens.css、tokens.json
+systems/<系统 id>/    # 本机设计系统缓存与全局系统
 trash/               # 删除的画布与设计系统`}</Code>
-      <p>想备份或迁移，复制整个目录即可。</p>
 
       <H2 id="security">安全</H2>
       <ul>
